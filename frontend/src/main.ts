@@ -36,7 +36,7 @@ interface AppState {
   chat: ChatMessage[]
 }
 
-const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL ?? '')
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL ?? '')
 const STORAGE_KEY_TRANSCRIBE_LANG = 'voice-command-api.transcribe-language'
 const REQUEST_TIMEOUT_MS = 45000
 const MAX_RECORDING_MS = 20000
@@ -490,10 +490,22 @@ async function fetchWithTimeout(
       throw new Error(timeoutMessage)
     }
 
+    if (error instanceof TypeError) {
+      throw new Error(buildNetworkErrorMessage(input, error.message))
+    }
+
     throw error
   } finally {
     window.clearTimeout(timeout)
   }
+}
+
+function buildNetworkErrorMessage(targetUrl: string, originalMessage: string): string {
+  return [
+    `Network request failed while calling ${targetUrl}.`,
+    originalMessage || 'Failed to fetch',
+    'Verify that the backend is running and reachable, and that frontend/backend ports are correctly exposed.',
+  ].join(' ')
 }
 
 async function safeReadJson(response: Response): Promise<unknown> {
@@ -517,11 +529,35 @@ function inferAudioFilename(mimeType: string): string {
   return 'command.webm'
 }
 
-function normalizeBaseUrl(value: string): string {
+function resolveApiBaseUrl(value: string): string {
   const trimmed = value.trim()
+  if (trimmed.startsWith('/')) {
+    return trimmed.replace(/\/+$/, '')
+  }
+
+  const hostname = window.location.hostname
+  const isCodespacesHost =
+    hostname.endsWith('.app.github.dev') || hostname.endsWith('.githubpreview.dev')
+
+  if (isCodespacesHost) {
+    if (!trimmed) {
+      return '/api'
+    }
+
+    try {
+      const parsed = new URL(trimmed)
+      const loopbackHosts = new Set(['localhost', '127.0.0.1', '0.0.0.0'])
+      if (loopbackHosts.has(parsed.hostname) || parsed.protocol === 'http:') {
+        return '/api'
+      }
+      return parsed.toString().replace(/\/+$/, '')
+    } catch {
+      return '/api'
+    }
+  }
 
   if (!trimmed) {
-    throw new Error('Missing VITE_API_BASE_URL. Add it to frontend/.env.')
+    return 'http://127.0.0.1:8000'
   }
 
   return trimmed.replace(/\/+$/, '')
